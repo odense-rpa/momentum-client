@@ -13,6 +13,7 @@ from .functionality.markeringer import MarkeringerClient
 from .functionality.opgaver import OpgaverClient
 from .functionality.taksonomier import TaksonomierClient
 from .functionality.journalnotater import JournalnotaterClient
+from .functionality.tilbud import TilbudClient
 from .functionality.vitas import VitasClient
 
 
@@ -68,6 +69,7 @@ class MomentumClientManager:
         self._taksonomier_client: Optional[TaksonomierClient] = None
         self._journalnotater_client: Optional[JournalnotaterClient] = None
         self._vitas_client: Optional[VitasClient] = None
+        self._tilbud_client: Optional[TilbudClient] = None
 
     @property
     def momentum_client(self) -> MomentumClient:
@@ -130,3 +132,10 @@ class MomentumClientManager:
         if self._vitas_client is None:
             self._vitas_client = VitasClient(self.momentum_client)
         return self._vitas_client
+
+    @property
+    def tilbud(self) -> TilbudClient:
+        """Get the TilbudClient (lazy-loaded)."""
+        if self._tilbud_client is None:
+            self._tilbud_client = TilbudClient(self.momentum_client)
+        return self._tilbud_client
