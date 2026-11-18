@@ -30,41 +30,54 @@ Opret en `.env`-fil med følgende variable:
 | `CLIENT_SECRET` | OAuth2 klienthemmelighed |
 | `API_KEY` | API-nøgle sendt som `apikey`-header på alle forespørgsler |
 | `RESOURCE` | OAuth2 ressource-ID brugt i client credentials grant |
+| `TEST_CPR`, `TEST_VIRKSOMHEDSID`, `TEST_TILBUDSID` | Valgfrie, kun til testene i `tests/` |
+
+> Testene kører mod det rigtige Momentum-API, og nogle af dem opretter og sletter data.
 
 ## Brug
 
 `MomentumClientManager` er det anbefalede indgangspunkt og lazy-loader alle sub-klienter ved første adgang:
 
 ```python
+import os
+
 from dotenv import load_dotenv
-from momentum_client import MomentumClientManager
+from momentum_client.manager import MomentumClientManager
 
 load_dotenv()
-client = MomentumClientManager()
+client = MomentumClientManager(
+    base_url=os.environ["BASE_URL"],
+    client_id=os.environ["CLIENT_ID"],
+    client_secret=os.environ["CLIENT_SECRET"],
+    api_key=os.environ["API_KEY"],
+    resource=os.environ["RESOURCE"],
+    # timeout=60.0,  # valgfri
+)
 
-# Søg på tværs af borgere, virksomheder mv.
-results = client.søg("Odense")
+# Søg i en bestemt kategori (kategori er påkrævet)
+results = client.momentum_client.søg("Odense", kategori="Company")
 
 # Hent en borger via CPR-nummer
-borger = client.borgere.hent_borger(cpr="1234567890")
+borger = client.borgere.hent_borger("1234567890")
 
 # Hent en virksomhed via CVR-nummer
-virksomhed = client.virksomheder.hent_virksomhed(cvr="12345678")
+virksomhed = client.virksomheder.hent_virksomheder_med_cvr("12345678")
 ```
 
 ## Nuværende funktionalitet
 
 | Sub-klient | Tilgås via | Hvad den gør |
 |---|---|---|
-| `BorgereClient` | `client.borgere` | Hent og søg borgere via CPR eller borger-ID |
+| `BorgereClient` | `client.borgere` | Hent og søg borgere via CPR eller borger-ID, samt markeringer, notifikationer, ansvarlige og kontaktpersoner, sager og supplerende sager, målgrupper, breve og partshøring, placeringer, agendaer og sygedagpengeinformation |
 | `VirksomhederClient` | `client.virksomheder` | Hent virksomheder via CVR/P-nummer inkl. kontaktpersoner, sagsbehandlere og jobordrer |
 | `MarkeringerClient` | `client.markeringer` | Opret, hent, afslut og slet markeringer på borgere og virksomheder |
 | `OpgaverClient` | `client.opgaver` | Opret, hent, søg og opdater opgavestatus for borgere og virksomheder |
-| `JournalnotaterClient` | `client.journalnotater` | Hent journalnotater for en given reference |
+| `JournalnotaterClient` | `client.journalnotater` | Hent og opret journalnotater |
+| `TilbudClient` | `client.tilbud` | Hent tilbud via ID (fx offerId fra en placering) |
 | `VitasClient` | `client.vitas` | Hent og søg VITAS-tilbud med paginering |
 | `TaksonomierClient` | `client.taksonomier` | Slå taksonomier og taksonomigrupper op via kode |
 
-Global søgning (`client.søg`) dækker: borgere, virksomheder, kontaktpersoner, sagsbehandlere, tilbud, jobordrer, jobopslag og kurser.
+Global søgning (`client.momentum_client.søg(søgeterm, kategori)`, hvor `kategori` er påkrævet) dækker: borgere, virksomheder, kontaktpersoner, sagsbehandlere, tilbud, jobordrer, jobopslag og kurser.
 
 ## Afhængigheder
 
