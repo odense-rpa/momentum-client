@@ -19,3 +19,22 @@ class TilbudClient:
         if response.status_code == 404:
             return None
         return response.json()
+
+    def søg_kurser(self, søgeterm: str, kun_aktive: bool = True, antal: int = 200) -> list[dict]:
+        """
+        Søg efter kurser via /coursesearch (som Blue Prisms "Søg i kurser").
+
+        :param søgeterm: Hvad der søges efter
+        :param kun_aktive: Om kun aktive kurser skal returneres
+        :param antal: Maks. antal resultater (én side)
+        :return: Liste af kurser (feltet `data` i svaret), tom liste hvis ingen
+        """
+        body = {
+            "term": søgeterm,
+            "size": antal,
+            "skip": 0,
+            "allowedCategories": ["Company"],
+            "isActive": kun_aktive,
+        }
+        response = self._client.post("/coursesearch", json=body)
+        return response.json().get("data") or []

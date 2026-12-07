@@ -30,7 +30,7 @@ Opret en `.env`-fil med følgende variable:
 | `CLIENT_SECRET` | OAuth2 klienthemmelighed |
 | `API_KEY` | API-nøgle sendt som `apikey`-header på alle forespørgsler |
 | `RESOURCE` | OAuth2 ressource-ID brugt i client credentials grant |
-| `TEST_CPR`, `TEST_VIRKSOMHEDSID`, `TEST_TILBUDSID` | Valgfrie, kun til testene i `tests/` |
+| `TEST_CPR`, `TEST_VIRKSOMHEDSID`, `TEST_TILBUDSID`, `TEST_KURSUS_SØGETERM` | Valgfrie, kun til testene i `tests/` |
 
 > Testene kører mod det rigtige Momentum-API, og nogle af dem opretter og sletter data.
 
@@ -73,7 +73,7 @@ virksomhed = client.virksomheder.hent_virksomheder_med_cvr("12345678")
 | `MarkeringerClient` | `client.markeringer` | Opret, hent, afslut og slet markeringer på borgere og virksomheder |
 | `OpgaverClient` | `client.opgaver` | Opret, hent, søg og opdater opgavestatus for borgere og virksomheder |
 | `JournalnotaterClient` | `client.journalnotater` | Hent og opret journalnotater |
-| `TilbudClient` | `client.tilbud` | Hent tilbud via ID (fx offerId fra en placering) |
+| `TilbudClient` | `client.tilbud` | Hent tilbud via ID (fx offerId fra en placering) og søg kurser via `/coursesearch` |
 | `VitasClient` | `client.vitas` | Hent og søg VITAS-tilbud med paginering |
 | `TaksonomierClient` | `client.taksonomier` | Slå taksonomier og taksonomigrupper op via kode |
 
