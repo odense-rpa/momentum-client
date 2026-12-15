@@ -464,3 +464,30 @@ def test_hent_sygedagpenge_information(momentum_manager: MomentumClientManager, 
     sygedagpenge_information = momentum_manager.borgere.hent_sygedagpenge_information(borger)
     assert sygedagpenge_information is not None
     assert isinstance(sygedagpenge_information, list)
+
+
+def test_hent_sagsbehandlerhistorik(momentum_manager: MomentumClientManager, test_cpr):
+    borger = momentum_manager.borgere.hent_borger(test_cpr)
+    historik = momentum_manager.borgere.hent_sagsbehandlerhistorik(borger)
+    assert isinstance(historik, list)
+    assert all(float(p["role"]) == 1 for p in historik)
+    # Aktive ansvar står før afsluttede
+    slut = [p["endDate"] is not None for p in historik]
+    assert slut == sorted(slut)
+
+
+def test_hent_sygedagpengeskema(momentum_manager: MomentumClientManager, test_cpr):
+    import httpx
+    import pytest
+
+    borger = momentum_manager.borgere.hent_borger(test_cpr)
+    sager = momentum_manager.borgere.hent_sygedagpenge_information(borger) or []
+    if not sager:
+        pytest.skip("Testborgeren har ingen sygedagpengesager")
+    try:
+        skema = momentum_manager.borgere.hent_sygedagpengeskema(borger, sager[0])
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            pytest.skip("Testborgerens sygedagpengesag har intet oplysningsskema")
+        raise
+    assert isinstance(skema, dict)

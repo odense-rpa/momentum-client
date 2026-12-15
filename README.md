@@ -68,11 +68,11 @@ virksomhed = client.virksomheder.hent_virksomheder_med_cvr("12345678")
 
 | Sub-klient | Tilgås via | Hvad den gør |
 |---|---|---|
-| `BorgereClient` | `client.borgere` | Hent og søg borgere via CPR eller borger-ID, samt markeringer, notifikationer, ansvarlige og kontaktpersoner, sager og supplerende sager, målgrupper, breve og partshøring, placeringer, agendaer og sygedagpengeinformation |
+| `BorgereClient` | `client.borgere` | Hent og søg borgere via CPR eller borger-ID, samt markeringer, notifikationer, ansvarlige og kontaktpersoner (inkl. sagsbehandlerhistorik og skift/fjernelse af primær sagsbehandler), sager og supplerende sager, målgrupper, breve og partshøring, placeringer, agendaer, sygedagpengeinformation og oplysningsskema |
 | `VirksomhederClient` | `client.virksomheder` | Hent virksomheder via CVR/P-nummer inkl. kontaktpersoner, sagsbehandlere og jobordrer |
 | `MarkeringerClient` | `client.markeringer` | Opret, hent, afslut og slet markeringer på borgere og virksomheder |
 | `OpgaverClient` | `client.opgaver` | Opret, hent, søg og opdater opgavestatus for borgere og virksomheder |
-| `JournalnotaterClient` | `client.journalnotater` | Hent og opret journalnotater |
+| `JournalnotaterClient` | `client.journalnotater` | Hent, filtrer og opret journalnotater |
 | `TilbudClient` | `client.tilbud` | Hent tilbud via ID (fx offerId fra en placering) og søg kurser via `/coursesearch` |
 | `VitasClient` | `client.vitas` | Hent og søg VITAS-tilbud med paginering |
 | `TaksonomierClient` | `client.taksonomier` | Slå taksonomier og taksonomigrupper op via kode |

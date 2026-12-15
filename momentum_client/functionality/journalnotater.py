@@ -63,3 +63,73 @@ class JournalnotaterClient:
         endpoint = "/journals/note"
         response = self._client.post(endpoint, json=skabelon)
         return response.json()
+
+    def hent_filtrerede_journalnotater(
+        self,
+        borger: dict,
+        filtre: Optional[dict] = None,
+        page_size: int = 30,
+        max_sider: int = 20,
+    ) -> list[dict]:
+        """
+        Hent en borgers journalnotater filtreret på serveren via POST /journals/{id}/filtered.
+
+        Henter side efter side, så længe svaret har hasMore, og returnerer alle notater samlet.
+
+        Afprøvet mod Momentum (december 2026):
+        - Sider angives som query-parametre: pageNumber (starter ved 1) og pageSize.
+        - Listefelter skal være null for "ingen filtrering". En tom liste ([]) giver 0 resultater.
+        - types filtrerer på journalTypeCode, fx ["022.570.000"] (tilflytning).
+        - occurredAtStart/occurredAtEnd filtrerer på hændelsestidspunkt (ISO-tid).
+        - isApproved/isDraft/isDeleted skal være booleans (null giver HTTP 400).
+        - sortingInfo med fieldName "occurredAt" giver HTTP 500, så notaterne returneres usorterede.
+
+        :param borger: Borgerens data som en Dict (fra hent_borger)
+        :param filtre: Felter, der lægges oven i standard-body'en, fx
+            {"occurredAtStart": "2026-11-01T00:00:00Z", "types": ["022.570.000"]}
+        :param page_size: Antal notater pr. side
+        :param max_sider: Højeste antal sider, der hentes. Nås loftet, rejses en fejl.
+        :return: Liste af alle notater, der matcher filtrene
+        """
+        body = {
+            "searchText": None,
+            "occurredAtStart": None,
+            "occurredAtEnd": None,
+            "createdAtStart": None,
+            "createdAtEnd": None,
+            "isApproved": True,
+            "isDraft": True,
+            "isDeleted": True,
+            "types": None,
+            "createdBy": None,
+            "isAutomatic": None,
+            "withAttachments": None,
+            "caseTagCodes": None,
+            "caseActionFacetTagCodes": None,
+            "caseCodeIds": None,
+            "selectedCaseIds": None,
+            "selectedJournalsIds": None,
+            "selectedAttachmentsIds": None,
+            "excludedNoteJournalsIds": None,
+            "selectedDocumentsBlobIds": None,
+            "includeCaseSummaryPreview": False,
+            "sortingInfo": None,
+        }
+        if filtre:
+            body.update(filtre)
+
+        endpoint = f"/journals/{borger['id']}/filtered"
+        notater: list[dict] = []
+        for side in range(1, max_sider + 1):
+            svar = self._client.post(
+                endpoint, json=body, params={"pageNumber": side, "pageSize": page_size}
+            ).json()
+            data = svar.get("data") or []
+            notater.extend(data)
+            if not svar.get("hasMore") or not data:
+                return notater
+
+        raise RuntimeError(
+            f"hent_filtrerede_journalnotater: loftet på {max_sider} sider à {page_size} notater blev nået. "
+            "Indsnævr filtrene eller hæv max_sider."
+        )

@@ -5,6 +5,14 @@ from httpx import HTTPStatusError
 from momentum_client.client import MomentumClient
 
 
+class RelationsFejl(RuntimeError):
+    """
+    Rejses af fjern_primaer_sagsbehandler og skift_primaer_sagsbehandler, når en ændring af borgerens
+    ansvarlige ikke kan gennemføres sikkert, eller når kontrollen efter PUT'en viser andre forskelle end
+    den forventede. Betyder aldrig "intet at gøre" (det returneres som False).
+    """
+
+
 class BorgereClient:
     def __init__(self, client: MomentumClient):
         self._client = client
@@ -1333,3 +1341,307 @@ class BorgereClient:
         endpoint = f"/citizens/{borger['id']}/sicknessbenefits"
         response = self._client.get(endpoint)
         return response.json() if response.status_code == 200 else None
+
+    def hent_sygedagpengeskema(self, borger: dict, sygedagpengesag: dict) -> dict:
+        """
+        Hent borgerens oplysningsskema for en sygedagpengesag.
+
+        :param borger: Borgerens data som en Dict (fra hent_borger)
+        :param sygedagpengesag: En post fra hent_sygedagpenge_information(borger)
+        :return: Skemaet som en Dict (bl.a. placeOfTreatment, lastAbsenceDate, expectedRecoveryWithin26Weeks)
+        :raises httpx.HTTPStatusError: Ved andet end status 2xx, fx 404 hvis sagen ikke har et skema
+        """
+        endpoint = f"/citizens/{borger['id']}/sicknessbenefits/{sygedagpengesag['id']}/form"
+        response = self._client.get(endpoint)
+        response.raise_for_status()
+        return response.json()
+
+    # ------------------------------------------------------------------------------------------
+    # Sagsbehandlerhistorik og primær sagsbehandler
+    # ------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _er_primaer_rolle(role) -> bool:
+        try:
+            return float(role) == 1
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
+    def _tidsstempel(value: Optional[str]) -> Optional[float]:
+        if not value:
+            return None
+        dt = datetime.datetime.fromisoformat(value)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return (dt - datetime.datetime(1970, 1, 1)).total_seconds()
+
+    def hent_sagsbehandlerhistorik(self, borger: dict, kun_primaere: bool = True) -> list[dict]:
+        """
+        Hent borgerens sagsbehandlere, både aktive og afsluttede ansvar.
+
+        Samme kald som hent_ansvarlige_sagsbehandlere, men uden filteret på aktive.
+        Sorteret med den seneste først:
+          1. Aktive ansvar (endDate er null), indbyrdes efter startDate, nyeste først.
+          2. Afsluttede ansvar efter endDate, nyeste først, ved lighed efter startDate.
+        En post uden startDate sorteres sidst i sin gruppe.
+
+        Endpointet returnerer kun borgerens egne ansvarlige, ikke ansvarlige på supplerende sager
+        (afprøvet i edu, december 2026).
+
+        :param borger: Borgerens data som en Dict (fra hent_borger)
+        :param kun_primaere: Behold kun poster med role == 1 (primær sagsbehandler)
+        :return: Liste af poster med bl.a. caseworkerId, caseworkerFullName, role, startDate, endDate
+        """
+        endpoint = f"/responsibleCaseworkers/all/byCitizen/{borger['id']}"
+        poster = self._client.get(endpoint).json() or []
+
+        if kun_primaere:
+            poster = [p for p in poster if self._er_primaer_rolle(p.get("role"))]
+
+        def sorteringsnøgle(post: dict):
+            start = self._tidsstempel(post.get("startDate"))
+            slut = self._tidsstempel(post.get("endDate"))
+            start_nøgle = (start is None, -(start or 0))
+            if slut is None:
+                return (0, 0, *start_nøgle)
+            return (1, -slut, *start_nøgle)
+
+        return sorted(poster, key=sorteringsnøgle)
+
+    def _hent_relationer(self, borger: dict, max_sider: int = 20) -> list[dict]:
+        """
+        Hent alle borgerens aktive ansvarlige og private kontaktpersoner fra searchContacts
+        (alle sider), normaliseret til:
+        {"id", "actorId", "type", "responsibilityTypeCode", "responsibilityTypeName",
+         "supplementalCaseId", "showInJobnet"}
+
+        showInJobnet hentes fra /responsibleCaseworkers/all/byCitizen for sagsbehandlere med andet
+        ansvar end primær (type 0) uden for supplerende sager, da searchContacts ikke har feltet.
+
+        :raises RelationsFejl: Hvis en relation ikke kan mappes sikkert
+        """
+        PAGE_SIZE = 50
+        body = {
+            "columns": ["name", "type", "responsibilityTypeCode", "startDate", "endDate"],
+            "paging": {"pageNumber": 0, "pageSize": PAGE_SIZE},
+            "sort": [
+                {"fieldName": "sortableEndDate", "ascending": False},
+                {"fieldName": "startDate", "ascending": False},
+            ],
+            "filters": [{"fieldName": "endDate", "values": [None, None, "true"]}],
+            "searchFieldsDetails": [],
+            "impersonateCaseworkerId": None,
+            "term": "",
+        }
+        endpoint = f"/citizens/{borger['id']}/searchContacts"
+
+        rå_poster: dict[str, dict] = {}
+        # searchContacts tæller sider fra 0 (afprøvet december 2026)
+        for side in range(max_sider):
+            body["paging"] = {"pageNumber": side, "pageSize": PAGE_SIZE}
+            svar = self._client.post(endpoint, json=body).json()
+            data = svar.get("data") or []
+            for post in data:
+                rå_poster.setdefault(str(post.get("id")), post)
+            if not svar.get("hasMore") or not data:
+                break
+        else:
+            raise RelationsFejl(
+                f"searchContacts: loftet på {max_sider} sider à {PAGE_SIZE} relationer blev nået."
+            )
+
+        relationer: list[dict] = []
+        for post in rå_poster.values():
+            try:
+                type_float = float(post.get("type"))
+            except (TypeError, ValueError):
+                type_float = None
+            if type_float not in (0.0, 1.0, 2.0):
+                raise RelationsFejl(f"Ukendt type {post.get('type')!r} på relation {post.get('id')}")
+            relation_type = int(type_float)
+
+            actor_id = post.get("actorId")
+            if not actor_id:
+                raise RelationsFejl(f"Relation {post.get('id')} mangler actorId")
+
+            kode = post.get("responsibilityTypeCode")
+            supplerende = post.get("supplementalCaseId")
+            if relation_type in (0, 2) and not kode:
+                raise RelationsFejl(f"Relation {post.get('id')} (type {relation_type}) mangler ansvarskode")
+
+            relationer.append({
+                "id": str(post.get("id")),
+                "actorId": str(actor_id).lower(),
+                "type": relation_type,
+                "responsibilityTypeCode": kode if relation_type != 1 else None,
+                "responsibilityTypeName": (post.get("responsibilityTypeName") or "").strip(),
+                "supplementalCaseId": str(supplerende) if supplerende is not None else None,
+                "showInJobnet": None,
+            })
+
+        skal_have_jobnet = [r for r in relationer if r["type"] == 0 and r["supplementalCaseId"] is None]
+        if skal_have_jobnet:
+            historik = self._client.get(f"/responsibleCaseworkers/all/byCitizen/{borger['id']}").json() or []
+            aktive = [h for h in historik if h.get("endDate") is None]
+            for relation in skal_have_jobnet:
+                værdier = {
+                    h.get("showInJobnet")
+                    for h in aktive
+                    if str(h.get("caseworkerId")).lower() == relation["actorId"]
+                    and (h.get("responsibilityName") or "").strip() == relation["responsibilityTypeName"]
+                }
+                if len(værdier) != 1:
+                    raise RelationsFejl(
+                        f"Kunne ikke afgøre showInJobnet for relation {relation['id']} "
+                        f"(actor {relation['actorId']}, ansvar {relation['responsibilityTypeName']!r}): "
+                        f"{len(værdier)} forskellige værdier fundet"
+                    )
+                relation["showInJobnet"] = værdier.pop()
+
+        return relationer
+
+    @staticmethod
+    def _byg_responsibleactors_body(relationer: list[dict]) -> dict:
+        """
+        Byg PUT-body'en til /citizens/{id}/responsibleactors ud fra normaliserede relationer.
+        Ansvarlige på supplerende sager udelades, da body'en ikke har felt til dem.
+        Grupperes pr. actor: én caseworkers-post pr. (actorId, rolle) og én privateContactPersons-post
+        pr. actorId.
+        En actor, der både er primær og har andet ansvar, skrives som to caseworkers-poster (role 1 og
+        role 0), som Momentum selv viser det (afprøvet i edu, december 2026).
+        """
+        sagsbehandlere: dict[tuple, dict] = {}
+        kontaktpersoner: dict[str, dict] = {}
+        for r in relationer:
+            if r["supplementalCaseId"] is not None:
+                continue
+            if r["type"] == 2:
+                post = kontaktpersoner.setdefault(r["actorId"], {"actorId": r["actorId"], "responsibilityCodes": []})
+                if r["responsibilityTypeCode"] not in post["responsibilityCodes"]:
+                    post["responsibilityCodes"].append(r["responsibilityTypeCode"])
+            elif r["type"] == 1:
+                sagsbehandlere.setdefault((r["actorId"], 1), {"actorId": r["actorId"], "role": 1, "responsibilities": []})
+            else:
+                post = sagsbehandlere.setdefault((r["actorId"], 0), {"actorId": r["actorId"], "role": 0, "responsibilities": []})
+                post["responsibilities"].append({
+                    "responsibilityCode": r["responsibilityTypeCode"],
+                    "showInJobnet": r["showInJobnet"],
+                })
+        return {
+            "caseworkers": list(sagsbehandlere.values()),
+            "privateContactPersons": list(kontaktpersoner.values()),
+        }
+
+    def _hent_responsibleactors_body(self, borger: dict) -> dict:
+        """
+        Borgerens nuværende aktive ansvarlige som en PUT-body:
+        {"caseworkers": [{"actorId", "role", "responsibilities"}], "privateContactPersons": [{"actorId", "responsibilityCodes"}]}
+
+        :raises RelationsFejl: Hvis en relation ikke kan mappes sikkert
+        """
+        return self._byg_responsibleactors_body(self._hent_relationer(borger))
+
+    @staticmethod
+    def _find_primaer(relationer: list[dict]) -> Optional[str]:
+        primaere = {r["actorId"] for r in relationer if r["type"] == 1 and r["supplementalCaseId"] is None}
+        if len(primaere) > 1:
+            raise RelationsFejl(f"Borgeren har flere primære sagsbehandlere: {sorted(primaere)}")
+        return primaere.pop() if primaere else None
+
+    @staticmethod
+    def _relationsnøgle(r: dict) -> tuple:
+        return (r["actorId"], r["type"], r["responsibilityTypeCode"], r["supplementalCaseId"], r["showInJobnet"])
+
+    def _put_og_kontroller(self, borger: dict, før: list[dict], forventet: list[dict]) -> bool:
+        from collections import Counter
+
+        body = self._byg_responsibleactors_body(forventet)
+        endpoint = f"/citizens/{borger['id']}/responsibleactors"
+        response = self._client.put(endpoint, json=body)
+        if response.status_code != 200:
+            raise RelationsFejl(f"PUT {endpoint} returnerede status {response.status_code}")
+
+        efter = self._hent_relationer(borger)
+        if Counter(map(self._relationsnøgle, efter)) != Counter(map(self._relationsnøgle, forventet)):
+            raise RelationsFejl(
+                "Kontrollen efter PUT viser andre ændringer af borgerens relationer end forventet. "
+                "Ret manuelt.\n"
+                f"Før: {før}\nForventet: {forventet}\nEfter: {efter}"
+            )
+        return True
+
+    def fjern_primaer_sagsbehandler(self, borger: dict, actor_id: Optional[str] = None) -> bool:
+        """
+        Fjern borgerens primære sagsbehandler (role 1), så borgeren står uden primær.
+        Alle andre relationer (øvrige sagsbehandlere, private kontaktpersoner, ansvarlige på
+        supplerende sager) bevares uændret. Er primæren også ansvarlig på anden vis, bevares den post.
+
+        Afprøvet i edu (december 2026): ansvarlige på supplerende sager, private kontaktpersoner med
+        flere ansvar og showInJobnet bevares, og startDate på uberørte relationer nulstilles ikke.
+
+        :param borger: Borgerens data som en Dict (fra hent_borger)
+        :param actor_id: Hvis angivet, fjernes primæren kun, hvis det er denne actor
+        :return: True hvis primæren blev fjernet og kontrollen bestod. False hvis intet er ændret,
+            fordi borgeren ingen primær har, eller primæren ikke er actor_id.
+        :raises RelationsFejl: Hvis en relation ikke kan mappes, eller kontrollen efter PUT fejler
+        :raises httpx.HTTPStatusError: Hvis et HTTP-kald fejler
+        """
+        før = self._hent_relationer(borger)
+        primaer = self._find_primaer(før)
+        if primaer is None:
+            return False
+        if actor_id is not None and str(actor_id).lower() != primaer:
+            return False
+
+        forventet = [r for r in før if not (r["type"] == 1 and r["supplementalCaseId"] is None)]
+        return self._put_og_kontroller(borger, før, forventet)
+
+    def skift_primaer_sagsbehandler(
+        self,
+        borger: dict,
+        ny_primaer_actor_id: str,
+        nuvaerende_actor_id: Optional[str] = None,
+    ) -> bool:
+        """
+        Sæt en ny primær sagsbehandler i stedet for den nuværende.
+        Alle andre relationer bevares uændret, bortset fra at et eventuelt andet ansvar, som den nye
+        primære allerede har på borgeren (fx sekundær), erstattes af den primære post.
+        Borgerens team ændres ikke.
+
+        Afprøvet i edu (december 2026): ansvarlige på supplerende sager, private kontaktpersoner med
+        flere ansvar og showInJobnet bevares, og startDate på uberørte relationer nulstilles ikke.
+
+        :param borger: Borgerens data som en Dict (fra hent_borger)
+        :param ny_primaer_actor_id: Actor-id på den nye primære sagsbehandler
+        :param nuvaerende_actor_id: Hvis angivet, skiftes kun, hvis det er borgerens nuværende primære
+        :return: True hvis skiftet lykkedes og kontrollen bestod. False hvis intet er ændret, fordi
+            borgeren ingen primær har, primæren ikke er nuvaerende_actor_id, eller den nye allerede er primær.
+        :raises RelationsFejl: Hvis en relation ikke kan mappes, eller kontrollen efter PUT fejler
+        :raises httpx.HTTPStatusError: Hvis et HTTP-kald fejler
+        """
+        ny = str(ny_primaer_actor_id).lower()
+        før = self._hent_relationer(borger)
+        primaer = self._find_primaer(før)
+        if primaer is None:
+            return False
+        if nuvaerende_actor_id is not None and str(nuvaerende_actor_id).lower() != primaer:
+            return False
+        if ny == primaer:
+            return False
+
+        forventet = [
+            r for r in før
+            if r["supplementalCaseId"] is not None
+            or not (r["type"] == 1 or (r["type"] == 0 and r["actorId"] == ny))
+        ]
+        forventet.append({
+            "id": None,
+            "actorId": ny,
+            "type": 1,
+            "responsibilityTypeCode": None,
+            "responsibilityTypeName": "",
+            "supplementalCaseId": None,
+            "showInJobnet": None,
+        })
+        return self._put_og_kontroller(borger, før, forventet)

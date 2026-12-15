@@ -33,3 +33,19 @@ def test_opret_journalnotat(momentum_manager: MomentumClientManager, test_cpr):
 
     assert response is not None
     assert isinstance(response, dict)
+
+def test_hent_filtrerede_journalnotater(momentum_manager: MomentumClientManager, test_cpr):
+    borger = momentum_manager.borgere.hent_borger(test_cpr)
+    assert borger is not None
+
+    alle = momentum_manager.journalnotater.hent_filtrerede_journalnotater(borger)
+    assert isinstance(alle, list)
+
+    # Små sider tvinger paginering; resultatet skal være det samme
+    sideopdelt = momentum_manager.journalnotater.hent_filtrerede_journalnotater(borger, page_size=3)
+    assert sorted(n["id"] for n in sideopdelt) == sorted(n["id"] for n in alle)
+
+    tilflytning = momentum_manager.journalnotater.hent_filtrerede_journalnotater(
+        borger, filtre={"types": ["022.570.000"]}
+    )
+    assert all(n["journalTypeCode"] == "022.570.000" for n in tilflytning)
