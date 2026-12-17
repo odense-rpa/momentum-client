@@ -488,14 +488,14 @@ class BorgereClient:
         :return: Sagsbehandler data som en Dict eller None hvis ikke fundet
         """
         
-        medarbejdere = self._client.søg(søgeterm=initialer, kategori="Caseworker", kun_active=True, ønsket_antal=10)
-
-        if not medarbejdere:
-            return None
+        # Søg kun blandt sagsbehandlere, så initialer der ligner navne (f.eks. "sande")
+        # ikke drukner i borgere/virksomheder/kontaktpersoner.
+        medarbejdere = self._client.søg(søgeterm=initialer, kategori="Caseworker", kun_active=True,
+                                        ønsket_antal=10, kun_kategori=True)
 
         # Description indeholder "initialer"@odense.dk og bruges til at finde den korrekte medarbejder:
-        resultat = next((item for item in medarbejdere if item.get("description") == f"{initialer}@odense.dk"), None)
-        return resultat
+        mail = f"{initialer}@odense.dk".lower()
+        return next((m for m in medarbejdere or [] if (m.get("description") or "").lower() == mail), None)
     
     def hent_ansvarlige_sagsbehandlere(self, borger: dict) -> Optional[List[dict]]:
         """

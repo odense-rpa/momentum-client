@@ -77,7 +77,7 @@ virksomhed = client.virksomheder.hent_virksomheder_med_cvr("12345678")
 | `VitasClient` | `client.vitas` | Hent og søg VITAS-tilbud med paginering |
 | `TaksonomierClient` | `client.taksonomier` | Slå taksonomier og taksonomigrupper op via kode |
 
-Global søgning (`client.momentum_client.søg(søgeterm, kategori)`, hvor `kategori` er påkrævet) dækker: borgere, virksomheder, kontaktpersoner, sagsbehandlere, tilbud, jobordrer, jobopslag og kurser.
+Global søgning (`client.momentum_client.søg(søgeterm, kategori)`, hvor `kategori` er påkrævet; med `kun_kategori=True` søges kun inden for `kategori`) dækker: borgere, virksomheder, kontaktpersoner, sagsbehandlere, tilbud, jobordrer, jobopslag og kurser.
 
 ## Afhængigheder
 

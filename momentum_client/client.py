@@ -128,7 +128,7 @@ class MomentumClient:
         response.raise_for_status()
         return response
     
-    def søg(self, søgeterm: str, kategori: str, kun_active = True, ønsket_antal = 100) -> Optional[dict]:
+    def søg(self, søgeterm: str, kategori: str, kun_active = True, ønsket_antal = 100, kun_kategori = False) -> Optional[dict]:
         """
         Søg efter borgere/virksomheder/kontaktpersoner/osv.
 
@@ -136,6 +136,7 @@ class MomentumClient:
         :param kategori: Kategori at søge indenfor (f.eks. 'borger', 'virksomhed', 'kontaktperson', 'sagsbehandler').
         :param kun_active: Om kun aktive borgere skal inkluderes.
         :param ønsket_antal: Ønsket antal resultater at returnere.
+        :param kun_kategori: Søg kun inden for `kategori`. Som standard søges der i alle kategorier.
         :return: JSON svar fra API'et eller None hvis anmodningen fejler.
         """
 
@@ -152,16 +153,7 @@ class MomentumClient:
             "term": f"{søgeterm}",
             "size": BATCH_STØRRELSE,
             "skip": spring_over,
-            "allowedCategories": [
-                "Citizen",
-                "Company",
-                "ContactPerson",
-                "Caseworker",
-                "Offer",
-                "JobOrder",
-                "JobAd",
-                "Course"
-            ],
+            "allowedCategories": [kategori] if kun_kategori else list(GODKENDTE_KATEGORIER),
             "parentId": None,
             "isActive": kun_active,
             "hasUserId": None,
@@ -186,6 +178,9 @@ class MomentumClient:
                 spring_over = spring_over + BATCH_STØRRELSE
                 søgeskabelon["skip"] = f"{spring_over}"
                 søgning = self.post("/search", json=søgeskabelon).json()
-                resultat.extend(søgning.get('results', []))
+                batch = søgning.get('results', [])
+                if not batch:
+                    break
+                resultat.extend(batch)
 
         return resultat
